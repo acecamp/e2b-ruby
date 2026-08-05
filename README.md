@@ -38,6 +38,23 @@ Then:
 bundle install
 ```
 
+### Tencent Cloud Agent Runtime (AGS)
+
+Tencent AGS provides an E2B-compatible endpoint. Configure its API key and
+regional domain, then use the AGS sandbox tool name as the template:
+
+```bash
+export E2B_API_KEY="ark_xxxxxxxx"
+export E2B_DOMAIN="ap-guangzhou.tencentags.com"
+export AGS_TEMPLATE="ace-apex-v1"
+
+ruby examples/tencent_ags_smoke_test.rb
+```
+
+The smoke test creates a sandbox, verifies streaming command output, performs
+a file round trip, starts and kills a background process, and always kills the
+sandbox before exiting. It never prints the API key.
+
 ## Quick Start
 
 ```ruby
