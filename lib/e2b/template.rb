@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest"
+require "faraday"
 require "json"
 require "pathname"
 require "rubygems/package"
@@ -14,6 +15,19 @@ module E2B
     DEFAULT_RESOLVE_SYMLINKS = false
     BASE_STEP_NAME = "base"
     FINALIZE_STEP_NAME = "finalize"
+
+    # Faraday decodes and re-encodes queries. Keep the signed query as a single
+    # value so repeated fields, ordering and percent escapes survive the round trip.
+    module SignedUploadQuery
+      def self.decode(query)
+        { "raw" => query }
+      end
+
+      def self.encode(params)
+        params["raw"]
+      end
+    end
+    private_constant :SignedUploadQuery
 
     class << self
       def to_json(template, compute_hashes: true)
@@ -253,6 +267,7 @@ module E2B
               template,
               file_name: src,
               url: url,
+              headers: response["headers"] || {},
               resolve_symlinks: instruction[:resolveSymlinks],
               source_location: source_location
             )
@@ -270,24 +285,24 @@ module E2B
         )
       end
 
-      def upload_file(template, file_name:, url:, resolve_symlinks:, source_location: nil)
-        tarball = build_tar_archive(template, file_name, resolve_symlinks: resolve_symlinks)
-        response = Faraday.put(url) do |req|
-          # E2B returns a GCS V2 signed URL whose StringToSign carries
-          # an *empty* Content-Type. The signed value must match the
-          # value we send, so we set it explicitly to "" — neither
-          # "application/octet-stream" (signature mismatch on the
-          # signed Content-Type line) nor omitting the header (Faraday
-          # then defaults to "application/x-www-form-urlencoded",
-          # same mismatch). GCS returns 403 SignatureDoesNotMatch in
-          # both other cases.
-          req.headers["Content-Type"] = ""
-          req.body = tarball
-        end
+      def upload_file(template, file_name:, url:, resolve_symlinks:, source_location: nil, headers: {})
+        target = URI.parse(url)
+        raise URI::InvalidURIError unless target.is_a?(URI::HTTP) && target.host && !target.userinfo && !target.fragment
 
+        tarball = build_tar_archive(template, file_name, resolve_symlinks: resolve_symlinks)
+        response = Faraday.put(target.origin, tarball) do |request|
+          request.options.params_encoder = SignedUploadQuery
+          request.params.clear
+          request.url(target)
+          # The upload link supplies its own headers. Older links sign an empty Content-Type.
+          request.headers.replace("Content-Type" => "")
+          request.headers.update(headers)
+        end
         return if response.success?
 
         raise file_upload_error("Failed to upload file: #{response.status}", source_location: source_location)
+      rescue URI::InvalidURIError
+        raise file_upload_error("Invalid template upload URL", source_location: source_location)
       rescue Faraday::Error => e
         raise file_upload_error("Failed to upload file: #{e.message}", source_location: source_location)
       end

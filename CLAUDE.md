@@ -31,9 +31,13 @@ These were fixed in v0.3.4 and are easy to regress when editing `lib/e2b/service
 
 2. **All process-output base64 decoding goes through `E2B::Services::EnvdBase64.decode_process_output`.** A direct `Base64.decode64(...)` on `stdout`/`stderr`/`pty` from envd raises `Encoding::CompatibilityError` on multibyte UTF-8 output. Never re-implement decoding in a new service or model — route through `EnvdBase64`.
 
-3. **The `process.Process/Start` streaming RPC must not be retried.** Faraday/HTTP retries on this route cause duplicated process spawns. See the comment in `lib/e2b/services/base_service.rb` (~line 256). Any change to retry policy in `lib/e2b/api/http_client.rb` or `base_service.rb` must preserve this exclusion.
+3. **Retry `process.Process/Start` at most once, only on a pre-send `Net::OpenTimeout`.** Foreground and streaming starts must surface ambiguous transport failures without replaying the POST. See `EnvdHttpClient#with_rpc_retry`.
 
 A `/invariants` skill audits these three rules — run it after any change in `lib/e2b/services/` or `lib/e2b/api/`, and before tagging a release.
+
+## Public examples
+
+Use reserved example domains in documentation and tests.
 
 ## Version and CHANGELOG
 

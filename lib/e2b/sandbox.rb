@@ -258,6 +258,7 @@ module E2B
     # @param domain [String] E2B domain
     def initialize(sandbox_data:, http_client:, api_key:, domain: DEFAULT_DOMAIN)
       @http_client = http_client
+      @gateway = http_client.respond_to?(:gateway) ? http_client.gateway : E2B.configuration&.gateway
       @api_key = api_key
       @domain = domain
 
@@ -356,20 +357,14 @@ module E2B
     # @param next_token [String, nil] Pagination token
     # @return [SnapshotPaginator]
     def list_snapshots(limit: 100, next_token: nil)
-      self.class.list_snapshots(
-        sandbox_id: @sandbox_id,
-        limit: limit,
-        next_token: next_token,
-        api_key: @api_key,
-        domain: @domain
-      )
+      SnapshotPaginator.new(http_client: @http_client, sandbox_id: @sandbox_id, limit: limit, next_token: next_token)
     end
 
     # Get the MCP URL for the sandbox.
     #
     # @return [String]
     def get_mcp_url
-      "https://#{get_host(MCP_PORT)}/mcp"
+      "#{port_base_url(MCP_PORT)}/mcp"
     end
 
     # Get the MCP token for the sandbox.
@@ -379,12 +374,13 @@ module E2B
       @mcp_token ||= @files.read("/etc/mcp-gateway/.token", user: "root")
     end
 
-    # Get the host string for a port (without protocol)
+    # Get the host string for a port (without protocol). In gateway mode this
+    # is the shared authority. Use get_url(port) for a routable port URL.
     #
     # @param port [Integer] Port number
     # @return [String] Host string like "4321-abc123.e2b.app"
     def get_host(port)
-      "#{port}-#{@sandbox_id}.#{@domain}"
+      @gateway ? @gateway.authority : "#{port}-#{@sandbox_id}.#{@domain}"
     end
 
     # Get full URL for a port
@@ -392,7 +388,7 @@ module E2B
     # @param port [Integer] Port number
     # @return [String] Full URL like "https://4321-abc123.e2b.app"
     def get_url(port)
-      "https://#{get_host(port)}"
+      @gateway ? "#{port_base_url(port)}/" : port_base_url(port)
     end
 
     # Get URL for downloading a file
@@ -408,7 +404,7 @@ module E2B
         operation: "read",
         use_signature_expiration: use_signature_expiration
       )
-      base = "https://#{Services::BaseService::ENVD_PORT}-#{@sandbox_id}.#{@domain}/files"
+      base = "#{port_base_url(Services::BaseService::ENVD_PORT)}/files"
       query.empty? ? base : "#{base}?#{URI.encode_www_form(query)}"
     end
 
@@ -419,7 +415,7 @@ module E2B
     # @return [String] Upload URL
     def upload_url(path = nil, user: nil, use_signature_expiration: nil)
       user = resolve_legacy_file_user(user)
-      base = "https://#{Services::BaseService::ENVD_PORT}-#{@sandbox_id}.#{@domain}/files"
+      base = "#{port_base_url(Services::BaseService::ENVD_PORT)}/files"
       query = build_file_url_query(
         path: path,
         user: user,
@@ -470,6 +466,10 @@ module E2B
 
     private
 
+    def port_base_url(port)
+      @gateway ? @gateway.sandbox_url(@sandbox_id, port) : "https://#{get_host(port)}"
+    end
+
     def process_sandbox_data(data)
       return unless data.is_a?(Hash)
 
@@ -499,6 +499,7 @@ module E2B
       service_opts = {
         sandbox_id: @sandbox_id,
         sandbox_domain: @domain,
+        gateway: @gateway,
         api_key: @api_key,
         access_token: @envd_access_token,
         envd_version: @envd_version

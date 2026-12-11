@@ -25,9 +25,11 @@ module E2B
       # @param api_key [String] API key for authentication
       # @param access_token [String, nil] Sandbox-specific access token
       # @param logger [Logger, nil] Optional logger
-      def initialize(sandbox_id:, sandbox_domain:, api_key:, access_token: nil, envd_version: nil, logger: nil)
+      def initialize(sandbox_id:, sandbox_domain:, api_key:, access_token: nil, envd_version: nil, logger: nil,
+                     gateway: E2B.configuration&.gateway)
         @sandbox_id = sandbox_id
         @sandbox_domain = sandbox_domain
+        @gateway = gateway
         @api_key = api_key
         @access_token = access_token
         @envd_version = envd_version
@@ -104,17 +106,22 @@ module E2B
 
       private
 
+      def envd_url(scheme: "https")
+        return @gateway.sandbox_url(@sandbox_id, ENVD_PORT) if @gateway
+
+        "#{scheme}://#{ENVD_PORT}-#{@sandbox_id}.#{@sandbox_domain}"
+      end
+
       def build_envd_client
         # Ensure envd traffic bypasses HTTP proxy — the proxy often can't
         # CONNECT-tunnel to sandbox subdomains. Append the sandbox domain
         # to no_proxy so Net::HTTP and Faraday connect directly.
-        ensure_no_proxy_for_domain!(@sandbox_domain)
+        ensure_no_proxy_for_domain!(@sandbox_domain) unless @gateway
 
         scheme = ENV.fetch("E2B_ENVD_SCHEME", "https")
-        envd_url = "#{scheme}://#{ENVD_PORT}-#{@sandbox_id}.#{@sandbox_domain}"
 
         EnvdHttpClient.new(
-          base_url: envd_url,
+          base_url: envd_url(scheme: scheme),
           api_key: @api_key,
           access_token: @access_token,
           sandbox_id: @sandbox_id,
@@ -188,6 +195,10 @@ module E2B
         end
       end
 
+      def http_request(uri, request, timeout:)
+        build_http(uri, timeout).request(request)
+      end
+
       # Connect RPC call with streaming support
       #
       # @param service [String] Service name
@@ -209,9 +220,8 @@ module E2B
         # Some envd versions (e.g., 0.5.4 on self-hosted) reject
         # application/connect+json for unary calls but accept application/json.
         handle_rpc_response(service, method) do
-          with_retry("RPC #{service}/#{method}") do
+          with_rpc_retry(path) do
             url = URI.parse("#{@base_url.chomp("/")}#{path}")
-            http = build_http(url, timeout)
 
             request = Net::HTTP::Post.new(url.request_uri)
             request["Content-Type"] = "application/connect+json"
@@ -220,7 +230,7 @@ module E2B
             apply_custom_headers(request, headers)
             request.body = envelope
 
-            response = http.request(request)
+            response = http_request(url, request, timeout: timeout)
 
             # Fall back to plain JSON if Connect protocol is unsupported (HTTP 415)
             if response.code.to_i == 415
@@ -232,7 +242,7 @@ module E2B
               apply_custom_headers(request, headers)
               request.body = json_body
 
-              response = http.request(request)
+              response = http_request(url, request, timeout: timeout)
             end
 
             RpcResponse.new(
@@ -249,35 +259,12 @@ module E2B
       # inherit proxy configuration and SSL settings. The streaming is handled
       # via Faraday's on_data callback for chunked response processing.
       #
-      # Retry policy:
-      #
-      # * `process.Process/Start` is **never retried**. The POST may have
-      #   already reached envd and triggered a process spawn before the
-      #   transport error surfaced; retrying would race a second process
-      #   against the first. We've seen `git clone` fail with "destination
-      #   already exists" exactly this way — first attempt spawns a process
-      #   that mkdir's the target, transport blips, retry spawns process #2
-      #   that finds the target non-empty. Caller decides what to do.
-      #
-      # * Other streaming paths (`Connect` re-attach, etc.) retry while no
-      #   events have been emitted yet. Once any byte has been delivered
-      #   via on_event, a retry would replay output to the caller, so we
-      #   abort.
       def handle_streaming_rpc(path, envelope, timeout, on_event, headers)
         result = { events: [], stdout: "", stderr: "", exit_code: nil }
         buffer = "".b
 
         full_path = normalize_path(path)
-        non_idempotent = path.end_with?("/Start")
-
-        retry_opts =
-          if non_idempotent
-            { max_retries: 0 }
-          else
-            { abort_if: -> { result[:events].any? } }
-          end
-
-        with_retry("Streaming RPC #{path}", **retry_opts) do
+        with_rpc_retry(path, abort_if: -> { result[:events].any? }) do
           ssl_verify = ENV.fetch("E2B_SSL_VERIFY", "true").downcase != "false"
 
           streaming_conn = Faraday.new(url: @base_url, ssl: { verify: ssl_verify }) do |conn|
@@ -405,9 +392,9 @@ module E2B
         # Net::HTTP requires explicit proxy configuration.
         proxy = resolve_proxy(url)
         http = if proxy
-                 Net::HTTP.new(url.host, url.port, proxy.host, proxy.port, proxy.user, proxy.password)
+                 Net::HTTP.new(url.hostname, url.port, proxy.hostname, proxy.port, proxy.user, proxy.password)
                else
-                 Net::HTTP.new(url.host, url.port)
+                 Net::HTTP.new(url.hostname, url.port)
                end
 
         http.use_ssl = (url.scheme == "https")
@@ -443,6 +430,29 @@ module E2B
         URI.parse(proxy_env)
       rescue URI::InvalidURIError
         nil
+      end
+
+      def with_rpc_retry(path, abort_if: nil, &request)
+        unless path == "/process.Process/Start"
+          return with_retry("RPC #{path.delete_prefix("/")}", &request) unless abort_if
+
+          max_retries = path.end_with?("/Start") ? 0 : 3
+          return with_retry("Streaming RPC #{path}", max_retries: max_retries, abort_if: abort_if, &request)
+        end
+
+        # A lost response can hide a successful spawn. Only an open timeout
+        # proves this connection failed before the Start request was sent.
+        retried = false
+        with_retry("RPC #{path}", max_retries: 0) do
+          request.call
+        rescue Net::OpenTimeout, Faraday::ConnectionFailed, Faraday::TimeoutError => e
+          cause = e.is_a?(Faraday::Error) ? e.wrapped_exception : e
+          raise unless cause.is_a?(Net::OpenTimeout) && !retried && !abort_if&.call
+
+          retried = true
+          log_debug("RPC #{path}: retrying once after Net::OpenTimeout")
+          retry
+        end
       end
 
       def with_retry(operation, max_retries: 3, abort_if: nil)

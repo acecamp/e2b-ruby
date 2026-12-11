@@ -22,7 +22,7 @@ RSpec.describe E2B::ReadyCmd do
     end
 
     it "builds a process check" do
-      expect(E2B.wait_for_process("nginx").get_cmd).to eq("pgrep nginx > /dev/null")
+      expect(E2B.wait_for_process("ruby").get_cmd).to eq("pgrep ruby > /dev/null")
     end
 
     it "builds a file-existence check" do

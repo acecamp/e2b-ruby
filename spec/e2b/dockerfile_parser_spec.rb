@@ -156,11 +156,11 @@ RSpec.describe E2B::DockerfileParser do
 
   describe ".parse CMD/ENTRYPOINT handling" do
     it "joins a JSON exec-form array into a single command" do
-      described_class.parse(%(FROM ubuntu\nCMD ["nginx", "-g", "daemon off;"]), builder)
+      described_class.parse(%(FROM ubuntu\nCMD ["sh", "-c", "exit 0;"]), builder)
 
       start_cmds = builder.calls_of(:set_start_cmd)
       expect(start_cmds.length).to eq(1)
-      expect(start_cmds.first[1]).to eq("nginx -g daemon off;")
+      expect(start_cmds.first[1]).to eq("sh -c exit 0;")
     end
 
     it "passes a shell-form command through verbatim" do

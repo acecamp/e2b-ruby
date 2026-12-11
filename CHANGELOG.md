@@ -4,6 +4,15 @@ All notable changes to the E2B Ruby SDK will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Added an optional single-origin HTTPS gateway for management requests, sandbox services and port URLs.
+
+### Fixed
+
+- Template builds upload each archive to the signed URL returned by the API, preserving its query and upload headers.
+- Foreground and streaming process starts retry once on a connection-opening `Net::OpenTimeout`. A disconnect after sending the command no longer replays a foreground start.
+
 ## [0.4.2] - 2026-06-17
 
 ### Fixed

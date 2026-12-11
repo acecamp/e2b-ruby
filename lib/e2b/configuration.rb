@@ -49,6 +49,16 @@ module E2B
     # @return [String] API base URL
     attr_accessor :api_url
 
+    attr_reader :gateway
+
+    def gateway_url=(value)
+      @gateway = Gateway.from_url(value)
+    end
+
+    def gateway_url
+      gateway&.url
+    end
+
     # @return [Integer] Request timeout in seconds
     attr_accessor :request_timeout
 
@@ -73,6 +83,7 @@ module E2B
     # @param access_token [String, nil] Access token
     # @param domain [String] E2B domain
     # @param api_url [String] API base URL
+    # @param gateway_url [String, nil] HTTPS origin for management and sandbox traffic
     # @param request_timeout [Integer] Request timeout in seconds
     # @param timeout_ms [Integer] Request timeout in milliseconds (backward compat)
     # @param sandbox_timeout_ms [Integer] Default sandbox timeout in milliseconds
@@ -82,6 +93,7 @@ module E2B
       access_token: nil,
       domain: nil,
       api_url: nil,
+      gateway_url: nil,
       request_timeout: DEFAULT_REQUEST_TIMEOUT,
       timeout_ms: DEFAULT_TIMEOUT_MS,
       sandbox_timeout_ms: DEFAULT_SANDBOX_TIMEOUT_MS,
@@ -90,6 +102,7 @@ module E2B
       @api_key = api_key || ENV.fetch("E2B_API_KEY", nil)
       @access_token = access_token || ENV.fetch("E2B_ACCESS_TOKEN", nil)
       @domain = domain || ENV["E2B_DOMAIN"] || DEFAULT_DOMAIN
+      self.gateway_url = gateway_url
       @debug = debug || ENV["E2B_DEBUG"]&.downcase == "true"
       @api_url = api_url || ENV["E2B_API_URL"] || self.class.default_api_url(@domain, debug: @debug)
       @request_timeout = request_timeout

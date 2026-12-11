@@ -191,12 +191,60 @@ RSpec.describe E2B::Services::Commands do
         }
     end
 
+    [false, true].each do |background|
+      context "with background: #{background}" do
+        let(:start_request) { stub_request(:post, "https://49983-sbx_123.e2b.app/process.Process/Start") }
+
+        it "starts after one open timeout" do
+          events = [process_start_event(42), process_end_event(exit_code: 0)].map do |event|
+            json = JSON.generate(event)
+            [0, json.bytesize].pack("CN") + json
+          end.join
+          start_request.to_raise(Net::OpenTimeout).then.to_return(status: 200, body: events)
+
+          result = commands.run("echo hi", background: background)
+
+          result = result.wait if background
+          expect(result.exit_code).to eq(0)
+          expect(start_request).to have_been_requested.twice
+        end
+
+        it "stops after the second open timeout" do
+          start_request.to_raise(Net::OpenTimeout)
+          expected_error = background ? Faraday::ConnectionFailed : E2B::E2BError
+
+          expect { commands.run("echo hi", background: background) }.to raise_error(expected_error)
+          expect(start_request).to have_been_requested.twice
+        end
+
+        it "sends no second Start if the peer disconnects after receiving the command" do
+          start_request.with do |request|
+            JSON.parse(request.body.byteslice(5..)).dig("process", "args") == ["-l", "-c", "echo hi"]
+          end.to_raise(EOFError)
+          expected_error = background ? Faraday::ConnectionFailed : E2B::E2BError
+
+          expect { commands.run("echo hi", background: background) }.to raise_error(expected_error)
+          expect(start_request).to have_been_requested.once
+        end
+      end
+    end
+
+    it "does not replay a Start if an output callback raises an open timeout" do
+      event = JSON.generate(process_data_event(stdout: "running"))
+      body = [0, event.bytesize].pack("CN") + event
+      start_request = stub_request(:post, "https://49983-sbx_123.e2b.app/process.Process/Start").to_return(body: body)
+
+      expect { commands.run("echo hi", on_stdout: ->(_) { raise Net::OpenTimeout }) }
+        .to raise_error(Faraday::ConnectionFailed)
+      expect(start_request).to have_been_requested.once
+    end
+
     # Regression: a transport hiccup mid-Start used to retry the streaming
     # RPC, which racing-spawned a second process inside the sandbox. We
     # observed this as `git clone` failing "destination already exists" —
     # the first spawn had already mkdir'd the target. Start is not safe
     # to retry; the failure must surface to the caller on the first try.
-    it "does NOT retry process.Process/Start on transport errors" do
+    it "does not retry a raw connection reset during streaming Start" do
       faraday_post_calls = 0
       bad_conn = instance_double(Faraday::Connection)
       allow(bad_conn).to receive(:post) do

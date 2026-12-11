@@ -33,6 +33,7 @@ module E2B
 
       @http_client = API::HttpClient.new(
         base_url: @config.api_url,
+        gateway: @config.gateway,
         api_key: @config.api_key,
         access_token: @config.access_token,
         logger: @config.logger
@@ -231,7 +232,8 @@ module E2B
       when Configuration
         config_or_options
       when Hash
-        Configuration.new(**config_or_options)
+        defaults = E2B.configuration ? { gateway_url: E2B.configuration.gateway_url } : {}
+        Configuration.new(**defaults, **config_or_options)
       when nil
         E2B.configuration || Configuration.new
       else

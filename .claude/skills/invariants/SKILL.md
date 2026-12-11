@@ -1,6 +1,6 @@
 ---
 name: invariants
-description: Audit the v0.3.4 correctness invariants of the e2b gem — base64 decode centralization, stdin default, and process.Process/Start no-retry. Use after editing lib/e2b/services/ or lib/e2b/api/, and before tagging a release.
+description: Audit the v0.3.4 correctness invariants of the e2b gem — base64 decode centralization, stdin default, and safe process.Process/Start retries. Use after editing lib/e2b/services/ or lib/e2b/api/, and before tagging a release.
 ---
 
 # Invariant audit for the e2b gem
@@ -50,9 +50,9 @@ For each match, classify it:
 
 Comment lines (`#`) and YARD doc lines mentioning `stdin: true` as documentation are not matches because they will not pass the regex's preceding-character constraint, but if one slips through, ignore it.
 
-## Invariant 3 — `process.Process/Start` is never retried
+## Invariant 3 — A process start can retry once on an open timeout
 
-Any HTTP retry policy (Faraday `:retry` middleware, manual retry loops in `base_service.rb`, etc.) must skip the `process.Process/Start` route. The reason: it is a streaming RPC; a retry would spawn a duplicate process.
+Check both foreground and streaming `process.Process/Start`. Only a pre-send `Net::OpenTimeout` (including its Faraday wrapper) permits a single retry. Replaying a POST after a disconnect can spawn a duplicate process.
 
 Run:
 
@@ -62,15 +62,15 @@ grep -rnE '(faraday-retry|:retry|retry_policy|retry_options|retries|retry_if|ret
   lib/e2b/api/ lib/e2b/services/base_service.rb
 ```
 
-For each retry construct, verify the path/method-exclusion logic mentions either `process.Process/Start` or `process/Start` (or an equivalent skip). The canonical reference is the comment in `lib/e2b/services/base_service.rb` near line 256 (`# * \`process.Process/Start\` is **never retried**`). If a retry block exists with no such exclusion, FAIL.
+Verify that both transports use `EnvdHttpClient#with_rpc_retry`. Run the process-start examples in `spec/e2b/services/commands_spec.rb` and ensure that a lost response or a callback error cannot replay a command.
 
-Also grep the comment itself to make sure it has not been deleted:
+Locate the process-specific guard:
 
 ```sh
 grep -n 'process\.Process/Start' lib/e2b/services/base_service.rb
 ```
 
-Missing → FAIL (the documentation guard is gone).
+Missing → FAIL (the process-specific guard is gone).
 
 ## Reporting
 
@@ -79,7 +79,7 @@ Print a compact summary like:
 ```
 Invariant 1 (EnvdBase64 centralization): PASS  (8 callsites)
 Invariant 2 (stdin: false default):       FAIL — lib/e2b/services/commands.rb:42 sets `stdin: true`
-Invariant 3 (Process/Start no retry):     PASS
+Invariant 3 (Process/Start safe retry):     PASS
 ```
 
 If everything passes, end with: "All v0.3.4 invariants intact." If anything fails, end with the suggested fix for each FAIL — do not auto-edit unless the user invoked the skill with `--fix` in `$ARGUMENTS`.

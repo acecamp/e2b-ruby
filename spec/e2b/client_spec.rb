@@ -76,6 +76,7 @@ RSpec.describe E2B::Client do
       expect(E2B::API::HttpClient).to receive(:new)
         .with(
           base_url: "https://api.team.e2b.test",
+          gateway: nil,
           api_key: nil,
           access_token: "access-token",
           logger: nil

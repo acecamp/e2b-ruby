@@ -6,6 +6,7 @@
 # Core requires
 require_relative "e2b/version"
 require_relative "e2b/errors"
+require_relative "e2b/gateway"
 require_relative "e2b/configuration"
 require_relative "e2b/sandbox_helpers"
 require_relative "e2b/ready_cmd"

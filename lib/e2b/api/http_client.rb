@@ -16,7 +16,7 @@ module E2B
       DEFAULT_TIMEOUT = 120
 
       # @return [String] Base URL for API requests
-      attr_reader :base_url
+      attr_reader :base_url, :gateway
 
       # Initialize a new HTTP client
       #
@@ -24,7 +24,9 @@ module E2B
       # @param api_key [String, nil] API key for authentication
       # @param access_token [String, nil] Access token for bearer authentication
       # @param logger [Logger, nil] Optional logger
-      def initialize(base_url:, api_key: nil, access_token: nil, logger: nil)
+      def initialize(base_url:, api_key: nil, access_token: nil, logger: nil, gateway: E2B.configuration&.gateway)
+        @gateway = gateway
+        base_url = gateway.url if gateway
         @base_url = base_url.end_with?("/") ? base_url : "#{base_url}/"
         @api_key = api_key
         @access_token = access_token

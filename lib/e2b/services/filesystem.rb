@@ -239,8 +239,7 @@ module E2B
       # Build URL for file operations
       def build_file_url(endpoint, path: nil, user: nil)
         user = resolve_username(user)
-        base = "https://#{ENVD_PORT}-#{@sandbox_id}.#{@sandbox_domain}"
-        url = "#{base}#{endpoint}"
+        url = "#{envd_url}#{endpoint}"
         params = []
         params << "path=#{URI.encode_www_form_component(path)}" if path
         params << "username=#{URI.encode_www_form_component(user)}" if user
@@ -299,7 +298,9 @@ module E2B
       end
 
       def execute_http_request(uri, request, timeout: 120)
-        http = Net::HTTP.new(uri.host, uri.port)
+        return envd_client.http_request(uri, request, timeout: timeout) if @gateway
+
+        http = Net::HTTP.new(uri.hostname, uri.port)
         http.use_ssl = true
         http.open_timeout = 30
         http.read_timeout = timeout

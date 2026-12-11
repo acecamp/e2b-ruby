@@ -258,7 +258,7 @@ RSpec.describe E2B::Template do
       expect(E2B.wait_for_port(8080).get_cmd).to eq("ss -tuln | grep :8080")
       expect(E2B.wait_for_url("http://localhost:3000/health", 204).get_cmd)
         .to eq('curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/health | grep -q "204"')
-      expect(E2B.wait_for_process("nginx").get_cmd).to eq("pgrep nginx > /dev/null")
+      expect(E2B.wait_for_process("ruby").get_cmd).to eq("pgrep ruby > /dev/null")
       expect(E2B.wait_for_timeout(5000).get_cmd).to eq("sleep 5")
       expect(template.to_h[:readyCmd]).to eq("[ -f /tmp/ready ]")
     end
@@ -621,6 +621,69 @@ RSpec.describe E2B::Template do
   end
 
   describe ".upload_file" do
+    it "uses the application's Faraday transport without copying its default credentials or query into the upload" do
+      url = "https://upload.example.test/template"
+      stubs = Faraday::Adapter::Test::Stubs.new do |stub|
+        stub.put(url) do |env|
+          expect(env.body).to eq("archive")
+          expect(env.request_headers["Content-Type"]).to eq("")
+          expect(env.request_headers).not_to include("Authorization", "Cookie", "X-API-Key", "X-Access-Token")
+          expect(env.url.to_s).to eq(url)
+          [200, {}, ""]
+        end
+      end
+      connection = Faraday.new { |client| client.adapter :test, stubs }
+      connection.headers.update("Authorization" => "Bearer application", "X-API-Key" => "api-key",
+                                "X-Access-Token" => "sandbox-token", "Cookie" => "session=test")
+      connection.params["query"] = "application"
+      allow(Faraday).to receive(:default_connection).and_return(connection)
+      allow(described_class).to receive(:build_tar_archive).and_return("archive")
+
+      described_class.send(:upload_file, described_class.new, file_name: "app.rb", url: url, resolve_symlinks: false)
+
+      stubs.verify_stubbed_calls
+    end
+
+    it "honors HTTPS_PROXY and NO_PROXY for the signed storage host" do
+      allow(ENV).to receive(:[]).with("https_proxy").and_return(nil)
+      allow(ENV).to receive(:[]).with("HTTPS_PROXY").and_return("http://192.0.2.10:8080")
+      allow(ENV).to receive(:[]).with("no_proxy").and_return(nil)
+      allow(ENV).to receive(:[]).with("NO_PROXY").and_return("192.0.2.2")
+      allow(described_class).to receive(:build_tar_archive).and_return("archive")
+      proxies = []
+      allow_any_instance_of(Net::HTTP).to receive(:request).and_wrap_original do |original, *args, &block|
+        proxies << original.receiver.proxy_address
+        original.call(*args, &block)
+      end
+
+      %w[192.0.2.1 192.0.2.2].each do |host|
+        url = "https://#{host}/template"
+        stub_request(:put, url).to_return(status: 200)
+        described_class.send(:upload_file, described_class.new, file_name: "app.rb", url: url,
+                                                                resolve_symlinks: false)
+      end
+
+      expect(proxies).to eq(["192.0.2.10", nil])
+    end
+
+    it "reports malformed storage responses as upload errors" do
+      url = "https://upload.example.test/template"
+      stub_request(:put, url).to_raise(Net::HTTPBadResponse.new("malformed response"))
+      allow(described_class).to receive(:build_tar_archive).and_return("archive")
+
+      expect do
+        described_class.send(:upload_file, described_class.new, file_name: "app.rb", url: url,
+                                                                resolve_symlinks: false)
+      end.to raise_error(E2B::FileUploadError, /malformed response/)
+    end
+
+    it "reports invalid upload links without including signed query values" do
+      expect do
+        described_class.send(:upload_file, described_class.new, file_name: "app.rb", resolve_symlinks: false,
+                                                                url: "https://bad host/object?sig=private")
+      end.to raise_error(E2B::FileUploadError, "Invalid template upload URL")
+    end
+
     it "sends Content-Type: '' so the request matches GCS's empty signed Content-Type" do
       Dir.mktmpdir do |dir|
         File.write(File.join(dir, "app.rb"), "puts 'hello'\n")
@@ -711,6 +774,7 @@ RSpec.describe E2B::Template do
           template,
           file_name: "app.rb",
           url: "https://upload.example.test/template",
+          headers: {},
           resolve_symlinks: false,
           source_location: kind_of(String)
         )
@@ -880,7 +944,7 @@ RSpec.describe E2B::Template do
       dockerfile = <<~DOCKERFILE
         FROM node:20 AS builder
         RUN npm install
-        FROM nginx:stable
+        FROM node:20-slim
       DOCKERFILE
 
       expect do

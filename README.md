@@ -126,6 +126,27 @@ client = E2B::Client.new(api_key: "your-key")
 sandbox = client.create(template: "base")
 ```
 
+### Single-origin HTTPS gateway
+
+Set the endpoint in your application's configuration file so web and background processes use the same route:
+
+```ruby
+# config/initializers/e2b.rb
+E2B.configure do |config|
+  config.gateway_url = "https://gateway.example.com"
+end
+```
+
+For a single client, use `E2B::Client.new(api_key: key, gateway_url: url)`. The gateway takes precedence over `E2B_API_URL`,
+`E2B_DOMAIN` and the domain returned by the sandbox API. Omit it for direct connections.
+
+Management requests keep their API paths. Sandbox files and ports use the path prefix
+`/_e2b/sandboxes/<id>/ports/<port>/`. Use `sandbox.get_url(port)` for the full port URL.
+`sandbox.get_host(port)` returns the shared gateway authority.
+
+For a template build with `COPY`, the SDK requests an upload link through the gateway.
+The machine running the build uploads the archive directly to the URL returned by the API, using the supplied headers.
+
 ## API Reference
 
 ### Sandbox (class methods)
