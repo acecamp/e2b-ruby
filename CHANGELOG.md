@@ -7,6 +7,7 @@ All notable changes to the E2B Ruby SDK will be documented in this file.
 ### Added
 
 - Added an optional single-origin HTTPS gateway for management requests, sandbox services and port URLs.
+- Added `Sandbox#update_network` to replace a running sandbox's outbound network policy.
 
 ### Fixed
 

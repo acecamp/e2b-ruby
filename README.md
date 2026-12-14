@@ -147,6 +147,21 @@ Management requests keep their API paths. Sandbox files and ports use the path p
 For a template build with `COPY`, the SDK requests an upload link through the gateway.
 The machine running the build uploads the archive directly to the URL returned by the API, using the supplied headers.
 
+### Updating outbound network rules
+
+On backends that support network updates, call `update_network` on the running sandbox.
+Send the complete policy each time. Omitting an existing rule removes it.
+
+```ruby
+sandbox.update_network(
+  allow_internet_access: true,
+  network: { allowOut: ["api.example.com"], denyOut: ["0.0.0.0/0"], rules: {} }
+)
+```
+
+The method uses the sandbox's existing management connection and discards the response body.
+API errors propagate to the caller.
+
 ## API Reference
 
 ### Sandbox (class methods)
@@ -174,6 +189,7 @@ The machine running the build uploads the archive directly to the URL returned b
 | `sandbox.get_info` | Refresh and return sandbox info from API |
 | `sandbox.running?` | Check whether sandbox is currently running |
 | `sandbox.set_timeout(seconds)` | Extend sandbox lifetime |
+| `sandbox.update_network(allow_internet_access:, network:)` | Replace outbound network rules |
 | `sandbox.time_remaining` | Seconds until timeout (0 if expired/unknown) |
 | `sandbox.get_host(port)` / `sandbox.get_url(port)` | Get host string / full URL for a port |
 | `sandbox.download_url(path, user:, use_signature_expiration:)` / `sandbox.upload_url(path = nil, user:, use_signature_expiration:)` | Pre-signed file URLs (`use_signature_expiration:` overrides the default URL TTL) |

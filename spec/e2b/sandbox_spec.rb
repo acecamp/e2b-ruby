@@ -304,6 +304,52 @@ RSpec.describe E2B::Sandbox do
     end
   end
 
+  describe "#update_network" do
+    subject(:sandbox) do
+      described_class.new(sandbox_data: { "sandboxID" => "sbx_123" }, http_client: transport, api_key: "team-key")
+    end
+
+    let(:transport) { E2B::API::HttpClient.new(base_url: "https://api.example.test", api_key: "team-key") }
+    let(:endpoint) { "https://api.example.test/sandboxes/sbx_123/network" }
+
+    it "replaces egress rules using the sandbox's management connection without changing the input" do
+      rules = { "app.example.test:443" => [{ "transform" => { "headers" => { "X-Example" => "test" } } }] }
+      policy = { "allowOut" => ["app.example.test"], "denyOut" => ["0.0.0.0/0"], "rules" => rules }.freeze
+      request = stub_request(:put, endpoint)
+                .with(headers: { "X-API-Key" => "team-key" },
+                      body: { "allow_internet_access" => true, "allowOut" => ["app.example.test"],
+                              "denyOut" => ["0.0.0.0/0"], "rules" => rules })
+                .to_return(status: 204)
+
+      sandbox.update_network(allow_internet_access: true, network: policy)
+      expect(request).to have_been_made.once
+    end
+
+    it "sends an explicit false and empty rules when disabling internet access" do
+      stub_request(:put, endpoint)
+        .with(body: { "allow_internet_access" => false, "allowOut" => [], "denyOut" => [], "rules" => {} })
+        .to_return(status: 200, body: '{"rules":{}}')
+
+      expect(sandbox.update_network(allow_internet_access: false,
+                                    network: { allowOut: [], denyOut: [], rules: {} })).to be_nil
+    end
+
+    it "gives the explicit internet setting precedence over a symbol in the network hash" do
+      request = stub_request(:put, endpoint).with(body: '{"allow_internet_access":false}').to_return(status: 204)
+
+      sandbox.update_network(allow_internet_access: false, network: { allow_internet_access: true }.freeze)
+
+      expect(request).to have_been_made.once
+    end
+
+    it "propagates the normal API error without retrying a replacement" do
+      request = stub_request(:put, endpoint).to_return(status: 403)
+      expect { sandbox.update_network(allow_internet_access: false, network: {}) }
+        .to raise_error(E2B::AuthenticationError)
+      expect(request).to have_been_made.once
+    end
+  end
+
   describe "#set_timeout" do
     subject(:sandbox) do
       described_class.new(

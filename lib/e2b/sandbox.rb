@@ -301,6 +301,18 @@ module E2B
       @end_at = Time.now + timeout
     end
 
+    # Replace the running sandbox's egress policy. Omitted rules are cleared.
+    #
+    # @param allow_internet_access [Boolean] Whether to enable outbound internet access
+    # @param network [Hash] Complete egress settings (allowOut, denyOut, rules)
+    # @return [void]
+    def update_network(allow_internet_access:, network:)
+      body = network.transform_keys(&:to_s)
+      body["allow_internet_access"] = allow_internet_access
+      @http_client.put("/sandboxes/#{@sandbox_id}/network", body: body)
+      nil
+    end
+
     # Kill/terminate the sandbox (idempotent)
     #
     # Returns `true` whether the sandbox was running or already gone.
